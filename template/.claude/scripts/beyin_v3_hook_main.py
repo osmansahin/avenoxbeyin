@@ -903,7 +903,8 @@ def receipt_reminder(payload, state, harness, event, vault=None, bridge_cli=None
     events retain the legacy reminder behavior without reading transcripts.
     Without such an edit, a Claude or Antigravity Stop reads the bounded tail of its own transcript once:
     a vault Markdown file named by a shell command of this turn and modified while that
-    command ran opens the same window (#212, beyin_v3_shell_edits). A note or task written
+    command ran opens the same window (#212, beyin_v3_shell_edits). In a window an editor edit
+    opened, the same read only looks for a distilled note as learning evidence. A note or task written
     with beyin.py through the Bash tool opens the window itself; its flag reaches coverage here.
     Stop then looks for a receipt of this harness and session in the runtime store.
     If a receipt declared learnings but no note under knowledge/ was touched,
@@ -1007,6 +1008,16 @@ def receipt_reminder(payload, state, harness, event, vault=None, bridge_cli=None
             atomic(edited, {"at": shell["at"], "knowledge": True} if shell["knowledge"] else {"at": shell["at"]})
             os.utime(edited, (shell["at"], shell["at"]))
             _queue_observed_edit(vault, state, payload, harness, "shell", grant_origin=grant_origin)
+        elif event == "Stop" and bridge_cli is None:
+            # A note the shell wrote before the editor edit that opened this window is older than the
+            # window, so the mtime test misses it. Kept in the marker: a receipt may come in a later
+            # turn, whose Stop no longer reads this turn's commands.
+            marker = json.loads(edited.read_text(encoding="utf-8"))
+            shell = None if marker.get("knowledge") is True else _shell_edit(payload, vault, state, harness)
+            if shell is not None and shell["knowledge"]:
+                last = edited.stat().st_mtime  # the last edit, which a receipt is compared with
+                atomic(edited, dict(marker, knowledge=True))
+                os.utime(edited, (last, last))
         marker = json.loads(edited.read_text(encoding="utf-8"))
         since = float(marker["at"])
         session = digest[:24]  # the queued checkpoint's session value

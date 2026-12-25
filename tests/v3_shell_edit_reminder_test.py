@@ -410,6 +410,66 @@ class ShellEditReminderTest(unittest.TestCase):
                 answer = self.stop(name)
                 self.assertEqual(answer if expected == {} else answer.get('decision'), expected)
 
+    def editor(self, session, relative):
+        """An editor tool's write followed by its PostToolUse, as the client sends it."""
+        path = self.write(relative, 'editör\n', append=True)
+        self.hook('PostToolUse', session, tool_name='Edit', tool_input={'file_path': str(path)})
+
+    def learned(self, session, *refs):
+        self.engine().receipt(session + '-1', 'Kavram yazıldı.\nÖğrenilen: WAL zaman aşımı en az 5 sn.', list(refs),
+                              'claude', session=digest(session))
+
+    def test_shell_knowledge_note_counts_when_a_later_editor_edit_opens_the_window(self):
+        # The editor edit opens the window after the note was written, so the note's own mtime is
+        # older than the window. The shell command of this turn is still the evidence.
+        for name, target, expected in (('kavram', 'knowledge/concepts/wal.md', None), ('not', 'notes/a.md', 'block')):
+            with self.subTest(name):
+                self.prompt(name, 'öğrenimi yaz')
+                self.shell(name, 'cat >> ' + target + " <<'EOF'\nWAL\nEOF", lambda: self.write(target, 'WAL\n', append=True))
+                time.sleep(0.05)
+                self.editor(name, 'notes/b.md')
+                self.assertLess((self.vault / target).stat().st_mtime,
+                                json.loads(self.marker(name).read_text(encoding='utf-8'))['at'])
+                time.sleep(0.01)
+                self.learned(name, target, 'notes/b.md')
+                self.assertEqual(self.stop(name).get('decision'), expected)
+
+    def test_shell_knowledge_note_is_kept_for_a_receipt_written_in_a_later_turn(self):
+        # The Stop that asks for the receipt is the last one that can read this turn's commands.
+        self.prompt('sonra', 'öğrenimi yaz')
+        self.shell('sonra', "cat >> knowledge/concepts/wal.md <<'EOF'\nWAL\nEOF",
+                   lambda: self.write('knowledge/concepts/wal.md', 'WAL\n', append=True))
+        time.sleep(0.05)
+        self.editor('sonra', 'notes/b.md')
+        self.assertIn('no receipt was written', self.stop('sonra')['reason'])
+        self.prompt('sonra', 'kaydı şimdi yaz')
+        self.learned('sonra', 'knowledge/concepts/wal.md', 'notes/b.md')
+        self.assertEqual(self.stop('sonra'), {})
+        self.assertFalse(self.marker('sonra').exists())
+
+    def test_a_knowledge_note_this_turn_did_not_write_stays_no_evidence_in_an_editor_window(self):
+        note = 'knowledge/concepts/eski.md'
+        for name in ('okunan', 'onceki'):
+            with self.subTest(name):
+                self.prompt(name, 'kavrama bak')
+                if name == 'onceki':  # written by an earlier turn, whose own receipt closed its window
+                    self.shell(name, "cat >> " + note + " <<'EOF'\nWAL\nEOF", lambda: self.write(note, 'WAL\n', append=True))
+                    time.sleep(0.01)
+                    self.engine().receipt(name + '-0', 'Kavram yazıldı.', [note], 'claude', session=digest(name))
+                    self.assertEqual(self.stop(name), {})
+                    self.prompt(name, 'şimdi notu düzelt')
+                else:  # the command names the note but did not change it
+                    old = time.time() - 600
+                    os.utime(self.write(note, '# Eski\n'), (old, old))
+                    self.shell(name, 'cat ' + note)
+                time.sleep(0.05)
+                self.editor(name, 'notes/b.md')
+                time.sleep(0.01)
+                self.learned(name, note, 'notes/b.md')
+                blocked = self.stop(name)
+                self.assertEqual(blocked.get('decision'), 'block')
+                self.assertIn('Learnings were reported', blocked['reason'])
+
     def test_replayed_shell_edit_gives_its_learning_reminder_once(self):
         # Without a new prompt, each Stop reads the same turn and finds the same shell edit again.
         self.prompt('replay', 'notu düzelt')
