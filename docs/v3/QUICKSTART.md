@@ -64,6 +64,8 @@ python3 beyin.py receipt-forget --hash HASH --apply
 - Başka cihazda eski kaynak duruyorsa komutu orada da uygula. Eski sürümlü cihazı önce güncelle.
 - Bu güvenli silme değildir. Metin kendi notlarında, not sürümlerinde, yedeklerde, arşivlerde ve Git geçmişinde kalabilir.
 
+`sync` her çalıştığında `missing_receipt_source` uyarısı veriyorsa indeksteki bir makbuzun dosyası yoktur. Dosyayı yedekten, Git'ten ya da başka cihazdan geri koyarsan uyarı biter. Dosyayı bilerek sildiysen uyarıdaki hash'le yukarıdaki iki komutu çalıştır.
+
 `receipt-forget-preview --hash HASH` (ya da `--event-id KIMLIK`) yalnız dosya bilgisini ve indeks sayısını gösterir. Kimlik hassassa `--hash` kullan, kabuk geçmişi komutu saklayabilir. `indexed_rows: null` indeksin hiç oluşmadığını, `0` satır bulunmadığını anlatır. `candidate_views_from_index` olası görünümlerdir, metnin orada olduğunun kanıtı değildir.
 
 ## Son işler: `recap`

@@ -4,6 +4,7 @@ import hashlib
 import json
 from contextlib import closing
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import sys
@@ -200,6 +201,29 @@ class MissingReceiptSourceViewTest(unittest.TestCase):
         self.assertIn(f'[[{receipt_rel}|synthetic-open-receipt]]', self._views_text())
         self.assertEqual(self.beyin('lint', allow_nonzero=True)['broken_links_count'], 0)
 
+    def test_missing_receipt_warning_names_the_command_that_ends_it(self):
+        def warned():
+            return [w for w in self.beyin('sync').get('warnings', []) if w.get('kind') == 'missing_receipt_source']
+
+        self.beyin('sync')
+        kept, removed = (self.beyin('receipt', '--event-id', event, '--summary', 'Sentetik is.', '--ref', 'notlar/genel.md')['source']
+                         for event in ('kept-receipt', 'removed-receipt'))
+        (self.vault / removed).unlink()
+        reason, = [w['reason'] for w in warned()]
+        self.assertRegex(reason, 'Restore it .*deleted on purpose')  # a lost file is not advised away first
+        command = re.search(r'`(?:python3|py -3) beyin\.py (receipt-forget --hash [0-9a-f]{64})`', reason)
+        self.assertIsNotNone(command, reason)
+        arguments = command.group(1).split()
+        self.assertEqual(arguments[-1], Path(removed).stem)
+        # As printed the command only previews: nothing is dropped and the warning stays.
+        self.assertEqual(self.beyin(*arguments)['indexed_rows'], 1)
+        self.assertEqual(len(warned()), 1)
+        self.assertEqual(self.beyin(*arguments, '--apply')['status'], 'forgotten')
+        self.assertEqual(warned(), [])
+        views = self._views_text()
+        self.assertNotIn(removed, views)
+        self.assertIn(f'[[{kept}|kept-receipt]]', views)
+
     def test_missing_private_ref_receipt_keeps_summary_and_event_id_withheld(self):
         self.beyin('sync')
         r_priv = self.beyin('receipt', '--event-id', 'synthetic-secret-event-canary',
@@ -256,6 +280,19 @@ class UnlistableReceiptsTest(unittest.TestCase):
         self.assertIn(f'[[{source}|listing-event]]', outcomes)
         self.assertNotIn('file missing on disk', outcomes)
         self.assertEqual([w for w in warnings if w.get('kind') == 'missing_receipt_source'], [])
+
+    def test_missing_warning_names_the_windows_launcher(self):
+        import functools
+        import beyin_v3_hook as hook
+        import beyin_v3_projections as projections
+        digest = hashlib.sha256(b'listing-event').hexdigest()
+        (self.vault / 'receipts' / (digest + '.md')).unlink()
+        for platform, launcher in (('nt', 'py -3'), ('posix', 'python3')):
+            warnings = []
+            local = functools.partial(hook._local_cli, platform=platform, which=str)
+            with self.subTest(platform), self.engine.store._connect() as db, patch.object(hook, '_local_cli', local):
+                projections._receipt_view_contents(self.engine, db, warnings)
+                self.assertIn(f'`{launcher} beyin.py receipt-forget --hash {digest}`', warnings[0]['reason'])
 
 
 if __name__ == '__main__':
