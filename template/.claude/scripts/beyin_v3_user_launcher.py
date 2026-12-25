@@ -175,9 +175,12 @@ def client_environment():
 # Match the entire program so a hand-edited shim keeps its own behavior.
 _NPM_HEADER = ['@echo off', 'goto start', ':find_dp0', 'set dp0=%~dp0', 'exit /b',
                ':start', 'setlocal', 'call :find_dp0']
-_NPM_NODE = [r'if exist "%dp0%\node.exe" (', r'set "_prog=%dp0%\node.exe"', ') else (',
-             'set "_prog=node"', 'set pathext=%pathext:;.js;=;%', ')']
-_NPM_NODE_EXEC = 'endlocal & goto #_undefined_# 2>nul || title %comspec% & "%_prog%"'
+_NPM_NODE = [r'if exist "%dp0%\node.exe" (', r'set "_prog=%dp0%\node.exe"', ') else (', 'set "_prog=node"']
+_NPM_PATHEXT = 'set pathext=%pathext:;.js;=;%'
+_NPM_NODE_EXEC = 'endlocal & goto #_undefined_# 2>nul || title %comspec% & '
+# (lines before the last, start of the last line). npm 12 moved PATHEXT from the block to the last line.
+_NPM_NODE_FORMS = ((_NPM_HEADER + _NPM_NODE + [_NPM_PATHEXT, ')'], _NPM_NODE_EXEC + '"%_prog%"'),
+                   (_NPM_HEADER + _NPM_NODE + [')'], _NPM_NODE_EXEC + _NPM_PATHEXT + ' & "%_prog%"'))
 
 
 def npm_program(shim):
@@ -189,11 +192,12 @@ def npm_program(shim):
     except UnicodeDecodeError:
         return None
     lines = [line.strip().lower() for line in body.splitlines() if line.strip()]
-    if lines[:-1] not in (_NPM_HEADER, _NPM_HEADER + _NPM_NODE):
+    node_exec = next((start for before, start in _NPM_NODE_FORMS if lines[:-1] == before), None)
+    uses_node = node_exec is not None
+    if not uses_node and lines[:-1] != _NPM_HEADER:
         return None
-    uses_node = lines[:-1] != _NPM_HEADER
     last = [line.strip() for line in body.splitlines() if line.strip()][-1]
-    prefix = re.escape(_NPM_NODE_EXEC) + r'\s+' if uses_node else ''
+    prefix = re.escape(node_exec) + r'\s+' if uses_node else ''
     target = re.fullmatch(prefix + r'"%dp0%\\(node_modules\\[^"]+)"\s+%\*', last, re.I)
     if not target:
         return None
